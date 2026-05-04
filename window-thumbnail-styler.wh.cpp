@@ -22,7 +22,7 @@ Windows 11 only.
 
 // ==WindhawkModSettings==
 /*
-- defaultColorPalette: test
+- defaultColorPalette: sunny-beach-day
   $options:
   - sunny-beach-day: "Sunny Beach Day"
   - vibrant-color-fiesta: "Vibrant Color Fiesta"
@@ -34,26 +34,24 @@ Windows 11 only.
 - customColorPalette: [""]
   $description: Use RGB Hex Color.
   $name: Custom Color Palette
-# TODO: Make this dynamic coloring using the above
-- tintColor: "#80004040"
-  $name: Tint Color
-  $description: "ARGB hex color (#AARRGGBB)"
-
 */
 // ==/WindhawkModSettings==
 
 #undef GetCurrentTime
 
 #include <windhawk_utils.h>
-// #include <vector>
 
-#include <combaseapi.h>
-#include <inspectable.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.UI.Xaml.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
-#include <winrt/Windows.UI.Xaml.h>
-#include <winrt/Windows.UI.h>
+
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 // #include <winrt/Windows.UI.Xaml.Controls.h>
 
@@ -63,67 +61,68 @@ Windows 11 only.
 //     std::vector<PCWSTR> customColorPalette;
 // } settings;
 
-// sunny-beach-day -> ["#264653","#2a9d8f","#e9c46a","#f4a261","#e76f51"]
-// vibrant-color-fiesta -> ["#ffbe0b","#fb5607","#ff006e","#8338ec","#3a86ff"]
-// contrast-pop -> ["#011627","#fdfffc","#2ec4b6","#e71d36","#ff9f1c"]
+struct Color {
+    uint8_t r, g, b;
+};
+
+constexpr uint8_t PALETTE_ALPHA = 0xCC;
+
+const std::unordered_map<std::wstring, std::vector<Color>> g_palettes = {
+    {L"sunny-beach-day",
+     {
+         {0x26, 0x46, 0x53}, 
+         {0x2a, 0x9d, 0x8f},
+         {0xe9, 0xc4, 0x6a},
+         {0xf4, 0xa2, 0x61},
+         {0xe7, 0x6f, 0x51},
+     }},
+    {L"vibrant-color-fiesta",
+     {
+         {0xff, 0xbe, 0x0b},
+         {0xfb, 0x56, 0x07},
+         {0xff, 0x00, 0x6e},
+         {0x83, 0x38, 0xec},
+         {0x3a, 0x86, 0xff},
+     }},
+    {L"contrast-pop",
+     {
+         {0x01, 0x16, 0x27},
+         {0xfd, 0xff, 0xfc},
+         {0x2e, 0xc4, 0xb6},
+         {0xe7, 0x1d, 0x36},
+         {0xff, 0x9f, 0x1c},
+     }},
+};
 
 struct {
-    uint8_t a = 0x80, r = 0x0, g = 0xff, b = 0x0;
-} g_settings;  // TODO: Remove
+    std::vector<Color> palette;
+} g_settings;
 
-// void LoadSettings() {
-//     settings.defaultColorPalette =
-//     Wh_GetStringSetting(L"defaultColorPalette");
-// }
+int g_paletteIndex = 0;
 
 void LoadSettings() {
-    auto s =
-        std::wstring(WindhawkUtils::StringSetting::make(L"tintColor").get());
-    if (s.size() >= 9 && s[0] == L'#') {
-        unsigned long v = wcstoul(s.c_str() + 1, nullptr, 16);
-        g_settings = {(uint8_t)((v >> 24) & 0xFF), (uint8_t)((v >> 16) & 0xFF),
-                      (uint8_t)((v >> 8) & 0xFF), (uint8_t)(v & 0xFF)};
+    auto paletteName = std::wstring(
+        WindhawkUtils::StringSetting::make(L"defaultColorPalette").get());
+
+    auto it = g_palettes.find(paletteName);
+    if (it != g_palettes.end()) {
+        g_settings.palette = it->second;
+        Wh_Log(L"Loaded palette: %s (%d colors)", paletteName.c_str(),
+               (int)g_settings.palette.size());
+    } else {
+        g_settings.palette = g_palettes.at(L"sunny-beach-day");
+        Wh_Log(L"Unknown palette '%s', falling back to sunny-beach-day",
+               paletteName.c_str());
     }
+
+    g_paletteIndex = 0;
 }
 
-/**
- * @brief Recursively searches the XAML visual tree for a FrameworkElement with
- *        the given name.
- *
- * Performs a depth-first traversal starting from @p parent, checking each
- * element's Name property. Returns the first match found.
- *
- * Prefer direct child indexing via VisualTreeHelper::GetChild when the exact
- * tree path is known and stable. Use this function when:
- * - The target element's depth or index may change across Windows builds
- * - The element is nested inside a templated control whose structure is
- *   not guaranteed (e.g. searching inside a TaskbarBackground after its
- *   template has been applied)
- * - You need to find an element by name without knowing its exact position
- *
- * @param parent  The root DependencyObject to begin searching from.
- * @param name    The x:Name of the target FrameworkElement.
- * @return        The first matching FrameworkElement, or nullptr if not found.
- */
-winrt::Windows::UI::Xaml::FrameworkElement FindByName(
-    winrt::Windows::UI::Xaml::DependencyObject parent,
-    winrt::hstring const& name) {
-    if (!parent)
-        return nullptr;
-    int n = winrt::Windows::UI::Xaml::Media::VisualTreeHelper::GetChildrenCount(
-        parent);
-    for (int i = 0; i < n; i++) {
-        auto child =
-            winrt::Windows::UI::Xaml::Media::VisualTreeHelper::GetChild(parent,
-                                                                        i);
-        if (auto fe =
-                child.try_as<winrt::Windows::UI::Xaml::FrameworkElement>();
-            fe && fe.Name() == name)
-            return fe;
-        if (auto r = FindByName(child, name))
-            return r;
-    }
-    return nullptr;
+void SetRectColor(winrt::Windows::UI::Xaml::DependencyObject const& rect,
+                  Color c) {
+    rect.as<winrt::Windows::UI::Xaml::Shapes::Rectangle>().Fill(
+        winrt::Windows::UI::Xaml::Media::SolidColorBrush(
+            {PALETTE_ALPHA, c.r, c.g, c.b}));
 }
 
 using TaskbarBg_OnApplyTemplate_t = void(WINAPI*)(void* pThis);
@@ -159,9 +158,10 @@ void WINAPI TaskbarBg_OnApplyTemplate_Hook(void* pThis) {
         if (name != L"HoverFlyoutBackgroundControl")
             return;
 
+        // Get BackgroundFill: TaskbarBackground > Grid (child 0) > Rectangle
+        // (child 0)
         auto grid =
             winrt::Windows::UI::Xaml::Media::VisualTreeHelper::GetChild(fe, 0);
-
         if (!grid) {
             Wh_Log(L"Grid not found at child 0");
             return;
@@ -169,17 +169,47 @@ void WINAPI TaskbarBg_OnApplyTemplate_Hook(void* pThis) {
 
         auto rect = winrt::Windows::UI::Xaml::Media::VisualTreeHelper::GetChild(
             grid, 0);
-
         if (!rect) {
             Wh_Log(L"BackgroundFill not found at child 0 of Grid");
             return;
         }
 
         Wh_Log(L"Found BackgroundFill");
-        rect.as<winrt::Windows::UI::Xaml::Shapes::Rectangle>().Fill(
-            winrt::Windows::UI::Xaml::Media::SolidColorBrush(
-                {g_settings.a, g_settings.r, g_settings.g, g_settings.b}));
-        Wh_Log(L"Applied tint to BackgroundFill");
+
+        // Apply the first palette color as the default tint
+        if (!g_settings.palette.empty()) {
+            SetRectColor(rect, g_settings.palette[0]);
+        }
+        Wh_Log(L"Applied default tint to BackgroundFill");
+
+        // Right-click cycles through the selected palette.
+        // PointerPressed fires before RightTapped/ContextRequested,
+        // so we can intercept and handle it before the context menu appears.
+        fe.PointerPressed([rect](
+                winrt::Windows::Foundation::IInspectable const&,
+                winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs const& e) {
+            try {
+                // Only handle right-click
+                if (!e.GetCurrentPoint(nullptr).Properties().IsRightButtonPressed())
+                    return;
+ 
+                if (g_settings.palette.empty()) return;
+ 
+                Color c = g_settings.palette[g_paletteIndex % g_settings.palette.size()];
+                g_paletteIndex++;
+ 
+                SetRectColor(rect, c);
+                Wh_Log(L"Cycled to palette[%d]: #%02X%02X%02X",
+                       (g_paletteIndex - 1) % (int)g_settings.palette.size(),
+                       c.r, c.g, c.b);
+ 
+                e.Handled(true);
+            } catch (...) {
+                Wh_Log(L"Exception in PointerPressed handler");
+            }
+        });
+
+
     } catch (winrt::hresult_error const& ex) {
         Wh_Log(L"Error: 0x%08X %s", (unsigned)ex.code(), ex.message().c_str());
     } catch (...) {
@@ -236,3 +266,46 @@ BOOL Wh_ModSettingsChanged(BOOL* bReload) {
     *bReload = TRUE;
     return TRUE;
 }
+
+// /**
+//  * @brief Recursively searches the XAML visual tree for a FrameworkElement
+//  with
+//  *        the given name.
+//  *
+//  * Performs a depth-first traversal starting from @p parent, checking each
+//  * element's Name property. Returns the first match found.
+//  *
+//  * Prefer direct child indexing via VisualTreeHelper::GetChild when the exact
+//  * tree path is known and stable. Use this function when:
+//  * - The target element's depth or index may change across Windows builds
+//  * - The element is nested inside a templated control whose structure is
+//  *   not guaranteed (e.g. searching inside a TaskbarBackground after its
+//  *   template has been applied)
+//  * - You need to find an element by name without knowing its exact position
+//  *
+//  * @param parent  The root DependencyObject to begin searching from.
+//  * @param name    The x:Name of the target FrameworkElement.
+//  * @return        The first matching FrameworkElement, or nullptr if not
+//  found.
+//  */
+// winrt::Windows::UI::Xaml::FrameworkElement FindByName(
+//     winrt::Windows::UI::Xaml::DependencyObject parent,
+//     winrt::hstring const& name) {
+//     if (!parent)
+//         return nullptr;
+//     int n =
+//     winrt::Windows::UI::Xaml::Media::VisualTreeHelper::GetChildrenCount(
+//         parent);
+//     for (int i = 0; i < n; i++) {
+//         auto child =
+//             winrt::Windows::UI::Xaml::Media::VisualTreeHelper::GetChild(parent,
+//                                                                         i);
+//         if (auto fe =
+//                 child.try_as<winrt::Windows::UI::Xaml::FrameworkElement>();
+//             fe && fe.Name() == name)
+//             return fe;
+//         if (auto r = FindByName(child, name))
+//             return r;
+//     }
+//     return nullptr;
+// }
